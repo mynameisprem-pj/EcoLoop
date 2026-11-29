@@ -19,6 +19,7 @@ import type {
   DietaryTag,
   DonorProfile,
   FoodInspectionResult,
+  SurplusListing,
 } from '../../types';
 import { calculateListingImpact } from '../../db/database';
 import { compressFoodImage } from '../../utils/imageUtils';
@@ -30,6 +31,12 @@ import {
   reverseGeocode,
   searchAddressCoordinates,
 } from '../../utils/geoUtils';
+
+interface PostListingFormProps {
+  initialListing?: SurplusListing;
+  onCancel?: () => void;
+  onSaved?: () => void;
+}
 
 const CATEGORIES: { value: FoodCategory; label: string }[] = [
   { value: 'produce', label: '🥬 Fresh Produce & Vegetables' },
@@ -55,36 +62,86 @@ const DIETARY_OPTIONS: { value: DietaryTag; label: string }[] = [
   { value: 'nut_free', label: 'Nut-Free' },
 ];
 
-export const PostListingForm: React.FC = () => {
-  const { addListing, userLocation, locationLabel, userName, setUserName } =
-    useEcoStore();
+export const PostListingForm: React.FC<PostListingFormProps> = ({
+  initialListing,
+  onCancel,
+  onSaved,
+}) => {
+  const {
+    addListing,
+    updateListing,
+    userLocation,
+    locationLabel,
+    userName,
+    setUserName,
+  } = useEcoStore();
 
-  const [donorName, setDonorName] = useState(userName || '');
+  const isEditing = Boolean(initialListing);
+  const [formStartedAt] = useState(() => Date.now());
+  const [donorName, setDonorName] = useState(
+    initialListing?.donorName || userName || ''
+  );
   const [donorType, setDonorType] =
-    useState<DonorProfile['businessType']>('Grocery');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState<FoodCategory>('produce');
-  const [weightInput, setWeightInput] = useState<string>('3');
-  const [expiryInput, setExpiryInput] = useState<string>('4');
-  const [pickupWindow, setPickupWindow] = useState('Today before closing');
-  const [autoRouteToShelter, setAutoRouteToShelter] = useState(true);
+    useState<DonorProfile['businessType']>(
+      initialListing?.donorType || 'Grocery'
+    );
+  const [title, setTitle] = useState(initialListing?.title || '');
+  const [description, setDescription] = useState(
+    initialListing?.description || ''
+  );
+  const [category, setCategory] = useState<FoodCategory>(
+    initialListing?.category || 'produce'
+  );
+  const [weightInput, setWeightInput] = useState<string>(
+    String(initialListing?.weightKg ?? 3)
+  );
+  const [expiryInput, setExpiryInput] = useState<string>(
+    initialListing
+      ? Math.max(
+          0.5,
+          (initialListing.expiresAt - formStartedAt) / (60 * 60 * 1000)
+        ).toFixed(1)
+      : '4'
+  );
+  const [pickupWindow, setPickupWindow] = useState(
+    initialListing?.pickupWindow || 'Today before closing'
+  );
+  const [autoRouteToShelter, setAutoRouteToShelter] = useState(
+    initialListing?.autoRouteToShelter ?? true
+  );
   const [storageRequirement, setStorageRequirement] = useState<
     'ambient' | 'refrigerated' | 'frozen'
-  >('ambient');
-  const [selectedTags, setSelectedTags] = useState<DietaryTag[]>([]);
-  const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
+  >(initialListing?.storageRequirement || 'ambient');
+  const [selectedTags, setSelectedTags] = useState<DietaryTag[]>(
+    initialListing?.dietaryTags || []
+  );
+  const [imageUrl, setImageUrl] = useState<string | undefined>(
+    initialListing?.imageUrl
+  );
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isInspectingFood, setIsInspectingFood] = useState(false);
   const [foodInspection, setFoodInspection] =
     useState<FoodInspectionResult | null>(null);
+  const [manualFoodConfirmed, setManualFoodConfirmed] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const inspectionRequestId = useRef(0);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   // Real Location State for the Store
-  const [coordsOverride, setCoordsOverride] = useState<Coordinates | null>(null);
-  const [addressOverride, setAddressOverride] = useState<string | null>(null);
-  const [neighborhoodOverride, setNeighborhoodOverride] = useState<string | null>(null);
+  const [coordsOverride, setCoordsOverride] = useState<Coordinates | null>(
+    initialListing
+      ? {
+          lat: initialListing.location.lat,
+          lng: initialListing.location.lng,
+        }
+      : null
+  );
+  const [addressOverride, setAddressOverride] = useState<string | null>(
+    initialListing?.location.address ?? null
+  );
+  const [neighborhoodOverride, setNeighborhoodOverride] = useState<
+    string | null
+  >(initialListing?.location.neighborhood ?? null);
   const hasUserLocation =
     userLocation !== null &&
     (userLocation.lat !== 0 || userLocation.lng !== 0);
@@ -106,6 +163,7 @@ export const PostListingForm: React.FC = () => {
     setIsInspectingFood(false);
     setImageUrl(undefined);
     setFoodInspection(null);
+    setManualFoodConfirmed(false);
     setPhotoError(null);
     setFormError(null);
     try {
@@ -116,6 +174,7 @@ export const PostListingForm: React.FC = () => {
       const result = await inspectFoodImage(compressed);
       if (requestId !== inspectionRequestId.current) return;
       setFoodInspection(result);
+      setManualFoodConfirmed(false);
       setTitle(result.title);
       setDescription(result.description);
       setCategory(result.category);
@@ -139,12 +198,21 @@ export const PostListingForm: React.FC = () => {
     inspectionRequestId.current += 1;
     setImageUrl(undefined);
     setFoodInspection(null);
+    setManualFoodConfirmed(false);
     setIsInspectingFood(false);
     setPhotoError(null);
   };
 
   const previewWeight = Math.min(50, Math.max(0, parseFloat(weightInput) || 0));
   const { co2SavedKg, estimatedMeals } = calculateListingImpact(previewWeight);
+  const photoIsUnchanged =
+    isEditing && imageUrl === initialListing?.imageUrl && Boolean(imageUrl);
+  const inspectionPassed =
+    foodInspection?.isEdibleFood === true &&
+    (foodInspection.source === 'ai' ||
+      (foodInspection.source === 'fallback' && manualFoodConfirmed));
+  const canPublishPhoto =
+    Boolean(imageUrl?.trim()) && (photoIsUnchanged || inspectionPassed);
 
   const handleUseCurrentGps = async () => {
     setIsLocating(true);
@@ -210,6 +278,14 @@ export const PostListingForm: React.FC = () => {
       );
       return;
     }
+    if (!canPublishPhoto) {
+      setFormError(
+        foodInspection?.source === 'fallback'
+          ? 'Confirm that the food is edible and safe before publishing.'
+          : 'Wait for a positive food inspection before publishing.'
+      );
+      return;
+    }
     if (!donorName.trim()) {
       setFormError('Please enter your store or organization name.');
       return;
@@ -234,11 +310,7 @@ export const PostListingForm: React.FC = () => {
       Math.max(0.5, parseFloat(expiryInput) || 1)
     );
 
-    setUserName(donorName.trim());
-
-    await addListing({
-      donorName,
-      donorType,
+    const listingInput = {
       title,
       description,
       category,
@@ -251,8 +323,35 @@ export const PostListingForm: React.FC = () => {
       address: address || neighborhood || 'Verified Store Location',
       neighborhood: neighborhood || 'Local Area',
       coordinates: coords,
-      imageUrl,
-    });
+      imageUrl: imageUrl!,
+    };
+
+    setIsSaving(true);
+    try {
+      if (initialListing) {
+        await updateListing(initialListing.id, {
+          ...listingInput,
+          foodInspection: photoIsUnchanged ? undefined : foodInspection || undefined,
+          manualFoodConfirmed,
+        });
+      } else {
+        setUserName(donorName.trim());
+        await addListing({
+          ...listingInput,
+          donorName,
+          donorType,
+          foodInspection: foodInspection!,
+          manualFoodConfirmed,
+        });
+      }
+      onSaved?.();
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Failed to save listing.'
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -263,10 +362,12 @@ export const PostListingForm: React.FC = () => {
       <div className="border-b border-white/10 pb-4">
         <h2 className="text-xl font-bold text-white flex items-center gap-2">
           <Store className="w-5 h-5 text-emerald-400" />
-          Publish Surplus Inventory
+          {isEditing ? 'Edit Published Listing' : 'Publish Surplus Inventory'}
         </h2>
         <p className="text-xs text-slate-400 mt-0.5">
-          List unsold, safe-to-eat surplus food for immediate local pickup.
+          {isEditing
+            ? 'Update your unclaimed listing. Claimed and routed listings cannot be edited.'
+            : 'List unsold, safe-to-eat surplus food for immediate local pickup.'}
         </p>
       </div>
 
@@ -289,6 +390,7 @@ export const PostListingForm: React.FC = () => {
             placeholder="e.g., Sunrise Artisan Bakery"
             value={donorName}
             onChange={(e) => setDonorName(e.target.value)}
+            disabled={isEditing}
             className="w-full rounded-xl bg-black/40 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
           />
         </div>
@@ -302,6 +404,7 @@ export const PostListingForm: React.FC = () => {
             onChange={(e) =>
               setDonorType(e.target.value as DonorProfile['businessType'])
             }
+            disabled={isEditing}
             className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
           >
             {BUSINESS_TYPES.map((type) => (
@@ -458,7 +561,7 @@ export const PostListingForm: React.FC = () => {
                   ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100'
                   : 'border-rose-500/40 bg-rose-500/10 text-rose-100'
               }`}
-              role="status"
+              role={foodInspection.isEdibleFood ? 'status' : 'alert'}
             >
               <p className="font-semibold">
                 {foodInspection.source === 'ai'
@@ -481,6 +584,24 @@ export const PostListingForm: React.FC = () => {
               )}
             </div>
           )}
+          {foodInspection?.source === 'fallback' &&
+            foodInspection.isEdibleFood &&
+            !photoIsUnchanged && (
+              <label className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-100">
+                <input
+                  type="checkbox"
+                  checked={manualFoodConfirmed}
+                  onChange={(event) =>
+                    setManualFoodConfirmed(event.target.checked)
+                  }
+                  className="mt-0.5 accent-emerald-400"
+                />
+                <span>
+                  I have checked the photo and confirm this is edible food in
+                  safe condition.
+                </span>
+              </label>
+            )}
         </div>
       </div>
 
@@ -679,15 +800,32 @@ export const PostListingForm: React.FC = () => {
       <button
         type="submit"
         disabled={
+          isSaving ||
           isUploadingImage ||
           isInspectingFood ||
-          foodInspection?.isEdibleFood === false
+          !canPublishPhoto
         }
-        className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-extrabold text-sm tracking-wide uppercase shadow-[0_0_20px_rgba(16,185,129,0.35)] hover:brightness-110 flex items-center justify-center gap-2 transition-all cursor-pointer"
+        className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-extrabold text-sm tracking-wide uppercase shadow-[0_0_20px_rgba(16,185,129,0.35)] hover:brightness-110 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
       >
         <PlusCircle className="w-4 h-4" />
-        {isInspectingFood ? 'Inspecting Food Photo...' : 'Publish Live Listing'}
+        {isInspectingFood
+          ? 'Inspecting Food Photo...'
+          : isSaving
+            ? 'Saving Listing...'
+            : isEditing
+              ? 'Save Listing Changes'
+              : 'Publish Live Listing'}
       </button>
+      {isEditing && onCancel && (
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={isSaving}
+          className="w-full rounded-xl border border-white/15 py-2.5 text-sm font-semibold text-slate-300 hover:bg-white/5 disabled:opacity-50"
+        >
+          Cancel
+        </button>
+      )}
     </form>
   );
 };

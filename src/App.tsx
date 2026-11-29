@@ -93,6 +93,9 @@ export function App() {
   const [claimError, setClaimError] = useState<string | null>(null);
   const [showLocationPicker, setShowLocationPicker] = useState<boolean>(false);
   const [customCityQuery, setCustomCityQuery] = useState<string>('');
+  const [editingListing, setEditingListing] = useState<SurplusListing | null>(
+    null
+  );
   const accountAvatarLetter = (
     currentUser?.displayName.trim() ||
     currentUser?.email ||
@@ -223,6 +226,16 @@ export function App() {
     setTrackedListing(listing);
     setActiveTab('browse');
     setViewMode('map');
+  };
+
+  const handleEditListing = (listing: SurplusListing) => {
+    setEditingListing(listing);
+    setActiveTab('post');
+  };
+
+  const handleNewListing = () => {
+    setEditingListing(null);
+    setActiveTab('post');
   };
 
   const activeMapCenter = useMemo(() => {
@@ -402,7 +415,7 @@ export function App() {
             {activeRole === 'donor' && (
               <button
                 type="button"
-                onClick={() => setActiveTab('post')}
+                onClick={handleNewListing}
                 className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   activeTab === 'post'
                     ? 'bg-emerald-500 text-slate-950 shadow-md'
@@ -553,7 +566,7 @@ export function App() {
                       type="button"
                       onClick={() => {
                         setActiveRole('donor');
-                        setActiveTab('post');
+                        handleNewListing();
                       }}
                       className="mt-2 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold uppercase tracking-wider cursor-pointer"
                     >
@@ -567,6 +580,7 @@ export function App() {
                       listing={listing}
                       onClaim={handleRescueClaim}
                       onTrackOnMap={handleTrackListingOnMap}
+                      onEdit={handleEditListing}
                     />
                   ))
                 )}
@@ -595,7 +609,18 @@ export function App() {
         {activeTab === 'post' && (
           <div className="max-w-2xl mx-auto">
             <Suspense fallback={null}>
-              <PostListingForm />
+              <PostListingForm
+                key={editingListing?.id ?? 'new'}
+                initialListing={editingListing ?? undefined}
+                onCancel={() => {
+                  setEditingListing(null);
+                  setActiveTab('browse');
+                }}
+                onSaved={() => {
+                  setEditingListing(null);
+                  setActiveTab('browse');
+                }}
+              />
             </Suspense>
           </div>
         )}
@@ -769,7 +794,7 @@ export function App() {
         {activeRole === 'donor' && (
           <button
             type="button"
-            onClick={() => setActiveTab('post')}
+            onClick={handleNewListing}
             className={`flex flex-col items-center justify-center flex-1 h-full cursor-pointer ${
               activeTab === 'post' ? 'text-emerald-400' : 'text-slate-400'
             }`}

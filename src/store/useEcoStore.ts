@@ -9,6 +9,7 @@ import type {
   ImpactMetrics,
   DonorProfile,
   AccountProfile,
+  FoodInspectionResult,
 } from '../types';
 import { db, calculateListingImpact } from '../db/database';
 import {
@@ -58,6 +59,19 @@ export interface NewListingInput {
   autoRouteToShelter: boolean;
 }
 
+export type CreateListingInput = NewListingInput & {
+  foodInspection: FoodInspectionResult;
+  manualFoodConfirmed: boolean;
+};
+
+export type UpdateListingInput = Omit<
+  NewListingInput,
+  'donorName' | 'donorType'
+> & {
+  foodInspection?: FoodInspectionResult;
+  manualFoodConfirmed?: boolean;
+};
+
 function getOrCreateDeviceUserId(): string {
   const storageKey = 'ecoloop_device_user_id';
   let existing = localStorage.getItem(storageKey);
@@ -76,6 +90,17 @@ function getOrCreateGuestUserId(): string {
     localStorage.setItem(storageKey, existing);
   }
   return existing;
+}
+
+function isFoodInspectionApproved(
+  inspection: FoodInspectionResult,
+  manualFoodConfirmed: boolean
+): boolean {
+  return (
+    inspection.isEdibleFood &&
+    (inspection.source === 'ai' ||
+      (inspection.source === 'fallback' && manualFoodConfirmed))
+  );
 }
 
 interface EcoStoreState {
@@ -134,7 +159,11 @@ interface EcoStoreState {
   setSortBy: (sort: SortOption) => void;
   resetFilters: () => void;
 
-  addListing: (input: NewListingInput) => Promise<SurplusListing | null>;
+  addListing: (input: CreateListingInput) => Promise<SurplusListing | null>;
+  updateListing: (
+    listingId: string,
+    input: UpdateListingInput
+  ) => Promise<SurplusListing>;
   claimListing: (
     listingId: string,
     consumerName?: string,
@@ -261,6 +290,7 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
         authListenerAttached = true;
         const { data: sessionData } = await supabase.auth.getSession();
         if (sessionData.session?.user) {
+          localStorage.removeItem('ecoloop_demo_session');
           const u = sessionData.session.user;
           const sessionVersion = ++sessionSequence;
           await hydrateProfileFromCloud(
@@ -274,10 +304,25 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
             get().refreshData,
             sessionVersion
           );
+        } else if (localStorage.getItem('ecoloop_demo_session') === 'true') {
+          const guestId = getOrCreateGuestUserId();
+          const sessionVersion = ++sessionSequence;
+          await hydrateProfileFromCloud(
+            guestId,
+            'demo-judge@ecoloop.app',
+            'Judge Demo',
+            get().activeRole,
+            'guest',
+            true,
+            set,
+            get().refreshData,
+            sessionVersion
+          );
         }
 
         supabase.auth.onAuthStateChange(async (event, session) => {
           if (event === 'SIGNED_IN' && session?.user) {
+            localStorage.removeItem('ecoloop_demo_session');
             const u = session.user;
             const action = get().pendingAuthAction;
             const sessionVersion = ++sessionSequence;
@@ -313,6 +358,20 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
             await get().refreshData();
           }
         });
+      } else if (localStorage.getItem('ecoloop_demo_session') === 'true') {
+        const guestId = getOrCreateGuestUserId();
+        const sessionVersion = ++sessionSequence;
+        await hydrateProfileFromCloud(
+          guestId,
+          'demo-judge@ecoloop.app',
+          'Judge Demo',
+          get().activeRole,
+          'guest',
+          true,
+          set,
+          get().refreshData,
+          sessionVersion
+        );
       }
 
       if (supabase && isCloudConfigured) {
@@ -525,6 +584,7 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
 
   signInAsDemo: async () => {
     const guestId = getOrCreateGuestUserId();
+    localStorage.setItem('ecoloop_demo_session', 'true');
     const sessionVersion = ++sessionSequence;
     set({
       userId: getOrCreateDeviceUserId(),
@@ -551,6 +611,7 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
 
   signOutAccount: async () => {
     sessionSequence += 1;
+    localStorage.removeItem('ecoloop_demo_session');
     const supabaseClient = supabase;
     const shouldSignOutFromSupabase =
       supabaseClient !== null &&
@@ -594,9 +655,23 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
 
   resetFilters: () => set({ filters: DEFAULT_FILTERS }),
 
-  addListing: async (input: NewListingInput) => {
+  addListing: async (input: CreateListingInput) => {
     if (!input.imageUrl?.trim()) {
       const message = 'A food photo is required before publishing a surplus listing.';
+      set({ error: message });
+      throw new Error(message);
+    }
+    if (
+      !isFoodInspectionApproved(
+        input.foodInspection,
+        input.manualFoodConfirmed
+      )
+    ) {
+      const message =
+        input.foodInspection.source === 'fallback'
+          ? 'Confirm that the food is edible and safe before publishing.'
+          : input.foodInspection.safetyReason ||
+            'This image does not appear to show edible surplus food.';
       set({ error: message });
       throw new Error(message);
     }
@@ -659,6 +734,181 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
     await get().refreshData();
     set({ activeTab: 'browse', error: null });
     return newListing;
+  },
+
+  updateListing: async (listingId, input) => {
+    const currentUser = get().currentUser;
+    if (!currentUser) {
+      const message = 'Sign in as the store owner to edit this listing.';
+      set({ error: message });
+      throw new Error(message);
+    }
+    if (!input.imageUrl?.trim()) {
+      const message = 'A food photo is required for this listing.';
+      set({ error: message });
+      throw new Error(message);
+    }
+    if (
+      !Number.isFinite(input.weightKg) ||
+      input.weightKg < 0.5 ||
+      input.weightKg > currentUser.maxWeightCapKg
+    ) {
+      const message = `Listing weight must be between 0.5 kg and your ${currentUser.maxWeightCapKg} kg publishing limit.`;
+      set({ error: message });
+      throw new Error(message);
+    }
+    if (
+      !Number.isFinite(input.expiryHours) ||
+      input.expiryHours < 0.5 ||
+      input.expiryHours > 48
+    ) {
+      const message = 'Listing expiry must be between 0.5 and 48 hours.';
+      set({ error: message });
+      throw new Error(message);
+    }
+
+    const validateEditableListing = (listing: SurplusListing) => {
+      if (listing.donorId !== currentUser.id) {
+        throw new Error('Only the store owner can edit this listing.');
+      }
+      if (
+        listing.status !== 'available' ||
+        listing.claimedById ||
+        listing.expiresAt <= Date.now()
+      ) {
+        throw new Error(
+          'This listing can no longer be edited because it is claimed or has moved to another stage.'
+        );
+      }
+      if (input.imageUrl !== listing.imageUrl) {
+        if (!input.foodInspection) {
+          throw new Error(
+            'The replacement photo must be inspected before saving.'
+          );
+        }
+        if (
+          !isFoodInspectionApproved(
+            input.foodInspection,
+            input.manualFoodConfirmed ?? false
+          )
+        ) {
+          throw new Error(
+            input.foodInspection.source === 'fallback'
+              ? 'Confirm that the replacement food is edible and safe before saving.'
+              : input.foodInspection.safetyReason ||
+                'The replacement photo must be confirmed as edible food before saving.'
+          );
+        }
+      }
+    };
+
+    const buildUpdatedListing = (
+      listing: SurplusListing
+    ): SurplusListing => {
+      const now = Date.now();
+      const { co2SavedKg, estimatedMeals } = calculateListingImpact(
+        input.weightKg
+      );
+      return {
+        ...listing,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        category: input.category,
+        dietaryTags: input.dietaryTags,
+        weightKg: input.weightKg,
+        estimatedMeals,
+        co2SavedKg,
+        expiresAt: now + input.expiryHours * 60 * 60 * 1000,
+        pickupWindow: input.pickupWindow.trim(),
+        location: {
+          lat: input.coordinates.lat,
+          lng: input.coordinates.lng,
+          address: input.address.trim(),
+          neighborhood: input.neighborhood.trim(),
+        },
+        autoRouteToShelter: input.autoRouteToShelter,
+        storageRequirement: input.storageRequirement,
+        imageUrl: input.imageUrl,
+      };
+    };
+
+    try {
+      let updatedListing: SurplusListing;
+      if (supabase && isCloudConfigured) {
+        const now = Date.now();
+        const { data: row, error: lookupError } = await supabase
+          .from('listings')
+          .select('*')
+          .eq('id', listingId)
+          .eq('donor_id', currentUser.id)
+          .eq('status', 'available')
+          .is('claimed_by_id', null)
+          .gt('expires_at', now)
+          .maybeSingle();
+        if (lookupError) throw new Error(lookupError.message);
+        if (!row) {
+          throw new Error(
+            'This listing is not available to edit. Only its owner can edit an unclaimed listing.'
+          );
+        }
+
+        const existingListing = mapRowToListing(row);
+        validateEditableListing(existingListing);
+        updatedListing = buildUpdatedListing(existingListing);
+        const { data, error } = await supabase
+          .from('listings')
+          .update({
+            title: updatedListing.title,
+            description: updatedListing.description,
+            category: updatedListing.category,
+            dietary_tags: updatedListing.dietaryTags,
+            weight_kg: updatedListing.weightKg,
+            estimated_meals: updatedListing.estimatedMeals,
+            co2_saved_kg: updatedListing.co2SavedKg,
+            expires_at: updatedListing.expiresAt,
+            pickup_window: updatedListing.pickupWindow,
+            lat: updatedListing.location.lat,
+            lng: updatedListing.location.lng,
+            address: updatedListing.location.address,
+            neighborhood: updatedListing.location.neighborhood,
+            auto_route_to_shelter: updatedListing.autoRouteToShelter,
+            storage_requirement: updatedListing.storageRequirement,
+            image_url: updatedListing.imageUrl,
+          })
+          .eq('id', listingId)
+          .eq('donor_id', currentUser.id)
+          .eq('status', 'available')
+          .is('claimed_by_id', null)
+          .gt('expires_at', Date.now())
+          .select('id');
+        if (error) throw new Error(error.message);
+        if (!data?.length) {
+          throw new Error(
+            'This listing was claimed or moved to another stage before the edit could be saved.'
+          );
+        }
+        await db.listings.put(updatedListing);
+      } else {
+        await db.transaction('rw', db.listings, async () => {
+          const existingListing = await db.listings.get(listingId);
+          if (!existingListing) {
+            throw new Error('This listing could not be found.');
+          }
+          validateEditableListing(existingListing);
+          updatedListing = buildUpdatedListing(existingListing);
+          await db.listings.put(updatedListing);
+        });
+      }
+
+      await get().refreshData();
+      set({ error: null });
+      return updatedListing!;
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to update listing.';
+      set({ error: message });
+      throw new Error(message);
+    }
   },
 
   claimListing: async (

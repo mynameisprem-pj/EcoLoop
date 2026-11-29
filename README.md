@@ -30,12 +30,12 @@ The platform combines live listings, location-aware discovery, AI-assisted photo
 - Listings can be filtered by category and dietary tags and sorted or browsed by expiry urgency and distance.
 - Every listing displays weight, estimated meals, CO₂e estimate, storage requirement, pickup window, photo, location, and a live countdown.
 - Listings support Normal, Warning, and Critical expiry urgency states. Expired inventory is swept automatically.
-- Store owners can delete their listings; non-owners can report and remove suspicious listings from the local flow.
+- Store owners can edit unclaimed listings while they remain available or delete their listings; non-owners can report and remove suspicious listings from the local flow.
 
 ### Authentication and roles
 
 - Google sign-in is available when Supabase Auth is configured.
-- Judge Demo Access creates a browser guest identity for demonstrations.
+- Judge Demo Access creates a browser guest identity that persists across refreshes until the user signs out.
 - The interface supports two active roles:
   - **Consumer** for browsing, claiming, tracking stores, and managing pickup passes.
   - **Store** for publishing surplus, viewing incoming claims, and verifying handoffs.
@@ -62,7 +62,7 @@ The platform combines live listings, location-aware discovery, AI-assisted photo
   - Supported dietary tags
   - Visible allergen indications
   - Conservative expiry-hour and pickup-window suggestions
-- The inspection service validates the structured AI response and falls back to a manual-check state when Gemini is unavailable or not configured.
+- The inspection service validates the structured AI response and falls back to a manual-check state when Gemini is unavailable or not configured. AI-rejected images cannot be published; fallback inspections require explicit confirmation that the food is edible and safe.
 
 ### Location, maps, and routing
 

@@ -8,6 +8,7 @@ import {
   Trash2,
   Flag,
   Leaf,
+  Pencil,
 } from 'lucide-react';
 import type { SurplusListing, FoodCategory } from '../../types';
 import { ExpiryActionBanner } from '../common/ExpiryActionBanner';
@@ -17,6 +18,7 @@ interface SurplusCardProps {
   listing: SurplusListing;
   onClaim: (id: string) => void;
   onTrackOnMap: (listing: SurplusListing) => void;
+  onEdit?: (listing: SurplusListing) => void;
   claimMode?: 'food' | 'shelter' | 'compost';
 }
 
@@ -55,6 +57,7 @@ export const SurplusCard: React.FC<SurplusCardProps> = ({
   listing,
   onClaim,
   onTrackOnMap,
+  onEdit,
   claimMode = 'food',
 }) => {
   const {
@@ -71,6 +74,10 @@ export const SurplusCard: React.FC<SurplusCardProps> = ({
   const activeActorId = currentUser?.id ?? null;
   const isOwnListing =
     activeActorId !== null && listing.donorId === activeActorId;
+  const canEdit =
+    isOwnListing &&
+    listing.status === 'available' &&
+    !listing.claimedById;
   const isConsumer = activeRole === 'receiver' && !isOwnListing;
   const canClaim = claimMode === 'food' ? isConsumer : true;
 
@@ -130,16 +137,29 @@ export const SurplusCard: React.FC<SurplusCardProps> = ({
                 {listing.storageRequirement}
               </span>
 
-              {/* Store Owner Delete Button OR Consumer Report Fake Button */}
+              {/* Store Owner Actions OR Consumer Report Fake Button */}
               {isOwnListing ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmAction('delete')}
-                  title="Delete your store listing"
-                  className="p-1 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  {canEdit && onEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onEdit(listing)}
+                      title="Edit your available listing"
+                      aria-label="Edit your available listing"
+                      className="p-1 rounded-lg bg-white/5 hover:bg-emerald-500/20 text-slate-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction('delete')}
+                    title="Delete your store listing"
+                    className="p-1 rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"
