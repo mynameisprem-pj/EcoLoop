@@ -11,6 +11,9 @@ export type FoodCategory =
 
 export type ListingStatus =
   | 'available'
+  | 'ngo_available'
+  | 'available_for_compost'
+  | 'composted'
   | 'claimed'
   | 'completed'
   | 'expired';
@@ -83,12 +86,15 @@ export interface SurplusListing {
   pickupWindow: string;
   location: GeoLocation;
   status: ListingStatus;
+  autoRouteToShelter: boolean;
   storageRequirement: 'ambient' | 'refrigerated' | 'frozen';
   imageUrl?: string;
   claimedById?: string;
   claimedByName?: string;
   claimedAt?: number;
   pickupCode?: string;
+  compostedById?: string;
+  compostedAt?: number;
 }
 
 export interface ClaimRecord {
@@ -113,10 +119,13 @@ export interface ImpactMetrics {
   totalCo2SavedKg: number;
   activeClaimsCount: number;
   completedRescuesCount: number;
+  compostedWeightKg: number;
+  compostCo2AvoidedKg: number;
 }
 
 // Environmental Conversion Constants (FAO / EPA Standard Approximations)
 export const IMPACT_CONSTANTS = {
   CO2_KG_PER_FOOD_KG: 2.5,
   KG_PER_STANDARD_MEAL: 0.45,
+  CO2_KG_AVOIDED_PER_COMPOST_KG: 0.7,
 } as const;

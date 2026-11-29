@@ -18,6 +18,7 @@ import {
 import { SAVED_LOCATION_KEY } from '../utils/geoUtils';
 import type { Coordinates } from '../utils/geoUtils';
 import { DAILY_CLAIM_LIMIT, getTodayClaimCount } from '../services/claims';
+import { advanceListingStatus } from '../services/listingLifecycle';
 import {
   supabase,
   isCloudConfigured,
@@ -54,6 +55,7 @@ export interface NewListingInput {
   neighborhood: string;
   coordinates: Coordinates;
   imageUrl: string;
+  autoRouteToShelter: boolean;
 }
 
 function getOrCreateDeviceUserId(): string {
@@ -97,7 +99,13 @@ interface EcoStoreState {
   authModalOpen: boolean;
   pendingAuthAction: (() => void) | null;
 
-  activeTab: 'browse' | 'post' | 'claims' | 'analytics';
+  activeTab:
+    | 'browse'
+    | 'post'
+    | 'claims'
+    | 'shelters'
+    | 'compost'
+    | 'analytics';
   selectedClaimForModal: ClaimRecord | null;
   trackedListing: SurplusListing | null;
   filters: FilterState;
@@ -129,8 +137,10 @@ interface EcoStoreState {
   addListing: (input: NewListingInput) => Promise<SurplusListing | null>;
   claimListing: (
     listingId: string,
-    consumerName?: string
+    consumerName?: string,
+    allowDonorRole?: boolean
   ) => Promise<ClaimRecord | null>;
+  compostListing: (listingId: string) => Promise<boolean>;
   verifyPickupCode: (claimId: string, enteredCode: string) => Promise<boolean>;
   cancelClaim: (claimId: string) => Promise<void>;
   deleteOrReportListing: (listingId: string) => Promise<void>;
@@ -214,6 +224,8 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
     totalCo2SavedKg: 0,
     activeClaimsCount: 0,
     completedRescuesCount: 0,
+    compostedWeightKg: 0,
+    compostCo2AvoidedKg: 0,
   },
   isInitialized: false,
   isLoading: false,
@@ -412,24 +424,45 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
   sweepExpiredListings: async () => {
     const now = Date.now();
     try {
-      const expired = get().listings.filter(
-        (item) => item.status === 'available' && item.expiresAt <= now
-      );
-      if (expired.length === 0) return;
+      const transitions = get()
+        .listings.map((listing) => ({
+          listing,
+          status: advanceListingStatus(listing, now),
+        }))
+        .filter(({ listing, status }) => status !== listing.status);
+      if (transitions.length === 0) return;
 
-      const expiredIds = expired.map((i) => i.id);
-
+      const advancedIds: string[] = [];
       if (supabase && isCloudConfigured) {
-        await supabase
-          .from('listings')
-          .update({ status: 'expired' })
-          .in('id', expiredIds);
+        for (const { listing, status } of transitions) {
+          const { data, error } = await supabase
+            .from('listings')
+            .update({ status })
+            .eq('id', listing.id)
+            .eq('status', listing.status)
+            .is('claimed_by_id', null)
+            .select('id');
+          if (error) throw new Error(error.message);
+          if (data?.length) advancedIds.push(listing.id);
+        }
+      } else {
+        advancedIds.push(...transitions.map(({ listing }) => listing.id));
       }
 
-      await db.listings
-        .where('id')
-        .anyOf(expiredIds)
-        .modify({ status: 'expired' });
+      if (advancedIds.length === 0) {
+        await get().refreshData();
+        return;
+      }
+
+      const statusById = new Map(
+        transitions.map(({ listing, status }) => [listing.id, status])
+      );
+      await db.transaction('rw', db.listings, async () => {
+        for (const listingId of advancedIds) {
+          const status = statusById.get(listingId);
+          if (status) await db.listings.update(listingId, { status });
+        }
+      });
       await get().refreshData();
     } catch (err) {
       console.error('[EcoLoop]: Expiry sweep error:', err);
@@ -610,6 +643,7 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
         neighborhood: input.neighborhood.trim(),
       },
       status: 'available',
+      autoRouteToShelter: input.autoRouteToShelter,
       storageRequirement: input.storageRequirement,
       imageUrl: input.imageUrl,
     };
@@ -627,12 +661,17 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
     return newListing;
   },
 
-  claimListing: async (listingId: string, consumerName?: string) => {
+  claimListing: async (
+    listingId: string,
+    consumerName?: string,
+    allowDonorRole = false
+  ) => {
     const { userId: storedUserId, userName, currentUser, activeRole } = get();
     const userId = currentUser?.id || storedUserId;
     const activeActorId = currentUser?.id ?? null;
 
     if (
+      !allowDonorRole &&
       activeActorId &&
       get().listings.some(
         (listing) =>
@@ -646,12 +685,12 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
 
     if (!currentUser) {
       get().setAuthModalOpen(true, () => {
-        get().claimListing(listingId, consumerName);
+        get().claimListing(listingId, consumerName, allowDonorRole);
       });
       return null;
     }
 
-    if (activeRole === 'donor') {
+    if (activeRole === 'donor' && !allowDonorRole) {
       set({ error: 'Switch to Consumer Mode to claim surplus food.' });
       return null;
     }
@@ -674,7 +713,11 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
       }
 
       const target = get().listings.find((l) => l.id === listingId);
-      if (!target || target.status !== 'available') {
+      if (
+        !target ||
+        (target.status !== 'available' && target.status !== 'ngo_available') ||
+        target.expiresAt <= Date.now()
+      ) {
         throw new Error('This listing has just been claimed by someone else.');
       }
 
@@ -726,6 +769,60 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
         err instanceof Error ? err.message : 'Failed to claim listing';
       set({ error: message });
       return null;
+    }
+  },
+
+  compostListing: async (listingId: string) => {
+    const { currentUser } = get();
+    if (!currentUser) {
+      get().setAuthModalOpen(true, () => {
+        void get().compostListing(listingId);
+      });
+      return false;
+    }
+
+    set({ error: null });
+    try {
+      const target = get().listings.find((listing) => listing.id === listingId);
+      if (!target || target.status !== 'available_for_compost') {
+        throw new Error('This listing is no longer available for composting.');
+      }
+
+      const compostedAt = Date.now();
+      if (supabase && isCloudConfigured) {
+        const { error } = await supabase.rpc('compost_surplus_listing', {
+          p_listing_id: listingId,
+          p_composter_id: currentUser.id,
+        });
+        if (error) throw new Error(error.message);
+      } else {
+        await db.transaction('rw', db.listings, async () => {
+          const currentListing = await db.listings.get(listingId);
+          if (!currentListing || currentListing.status !== 'available_for_compost') {
+            throw new Error('This listing is no longer available for composting.');
+          }
+          await db.listings.update(listingId, {
+            status: 'composted',
+            compostedById: currentUser.id,
+            compostedAt,
+          });
+        });
+      }
+
+      if (supabase && isCloudConfigured) {
+        await db.listings.update(listingId, {
+          status: 'composted',
+          compostedById: currentUser.id,
+          compostedAt,
+        });
+      }
+      await get().refreshData();
+      return true;
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to record compost recovery.';
+      set({ error: message });
+      return false;
     }
   },
 
@@ -798,6 +895,13 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
     try {
       const claim = get().claims.find((c) => c.id === claimId);
       if (!claim) return;
+      const listing = get().listings.find((item) => item.id === claim.listingId);
+      const restoredStatus = listing
+        ? advanceListingStatus(
+            { ...listing, status: 'available', claimedById: undefined },
+            Date.now()
+          )
+        : 'available';
 
       if (supabase && isCloudConfigured) {
         const [{ error: claimError }, { error: listingError }] = await Promise.all([
@@ -808,7 +912,7 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
           supabase
             .from('listings')
             .update({
-              status: 'available',
+              status: restoredStatus,
               claimed_by_id: null,
               claimed_by_name: null,
               claimed_at: null,
@@ -826,7 +930,7 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
       await db.transaction('rw', db.listings, db.claims, async () => {
         await db.claims.update(claimId, { status: 'cancelled' });
         await db.listings.update(claim.listingId, {
-          status: 'available',
+          status: restoredStatus,
           claimedById: undefined,
           claimedByName: undefined,
           claimedAt: undefined,
@@ -893,7 +997,13 @@ export const useEcoStore = create<EcoStoreState>((set, get) => ({
 
     return listings
       .filter((item) => {
-        if (item.status !== 'available' || item.expiresAt <= now) return false;
+        if (
+          item.status !== 'available' ||
+          item.expiresAt <= now ||
+          item.claimedById
+        ) {
+          return false;
+        }
 
         if (filters.category !== 'all' && item.category !== filters.category) {
           return false;

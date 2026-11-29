@@ -19,6 +19,8 @@ import {
   Store,
   ShoppingBag,
   UserCheck,
+  HeartHandshake,
+  Recycle,
 } from 'lucide-react';
 import { useEcoStore } from './store/useEcoStore';
 import { SurplusCard } from './components/dashboard/SurplusCard';
@@ -69,12 +71,14 @@ export function App() {
     activeRole,
     setActiveRole,
     currentUser,
+    listings,
     setAuthModalOpen,
     userLocation,
     locationLabel,
     setUserLocation,
     setLocationError,
     claimListing,
+    compostListing,
     getFilteredListings,
     getMyConsumerClaims,
     getIncomingStoreClaims,
@@ -180,6 +184,12 @@ export function App() {
   const pendingClaimsCount = myScopedClaims.filter(
     (c) => c.status === 'pending_pickup'
   ).length;
+  const shelterListings = listings.filter(
+    (listing) => listing.status === 'ngo_available'
+  );
+  const compostListings = listings.filter(
+    (listing) => listing.status === 'available_for_compost'
+  );
 
   const handleRescueClaim = async (listingId: string) => {
     setClaimError(null);
@@ -187,6 +197,24 @@ export function App() {
     if (claim) {
       setActiveTab('claims');
     } else {
+      setClaimError(useEcoStore.getState().error);
+    }
+  };
+
+  const handleShelterClaim = async (listingId: string) => {
+    setClaimError(null);
+    const claim = await claimListing(listingId, undefined, true);
+    if (claim) {
+      setActiveTab('claims');
+    } else {
+      setClaimError(useEcoStore.getState().error);
+    }
+  };
+
+  const handleCompostListing = async (listingId: string) => {
+    setClaimError(null);
+    const composted = await compostListing(listingId);
+    if (!composted) {
       setClaimError(useEcoStore.getState().error);
     }
   };
@@ -345,6 +373,30 @@ export function App() {
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5" /> Impact
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('shelters')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'shelters'
+                  ? 'bg-emerald-500 text-slate-950 shadow-md'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <HeartHandshake className="w-3.5 h-3.5" /> Shelters
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('compost')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'compost'
+                  ? 'bg-lime-400 text-slate-950 shadow-md'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Recycle className="w-3.5 h-3.5" /> Compost
             </button>
 
             {activeRole === 'donor' && (
@@ -548,6 +600,68 @@ export function App() {
           </div>
         )}
 
+        {activeTab === 'shelters' && (
+          <section className="max-w-5xl mx-auto space-y-4">
+            <div className="rounded-2xl bg-[#101B18]/85 border border-emerald-500/25 p-5">
+              <h2 className="flex items-center gap-2 text-lg font-bold text-white">
+                <HeartHandshake className="w-5 h-5 text-emerald-400" />
+                Shelter & Community Kitchen Offers
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Food with 30 minutes or less remaining is offered here before it moves to organic recovery.
+              </p>
+            </div>
+            {shelterListings.length === 0 ? (
+              <p className="rounded-2xl bg-[#101B18]/85 border border-white/10 p-8 text-center text-sm text-slate-400">
+                No listings are currently available to local shelters or community kitchens.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {shelterListings.map((listing) => (
+                  <SurplusCard
+                    key={listing.id}
+                    listing={listing}
+                    claimMode="shelter"
+                    onClaim={handleShelterClaim}
+                    onTrackOnMap={handleTrackListingOnMap}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'compost' && (
+          <section className="max-w-5xl mx-auto space-y-4">
+            <div className="rounded-2xl bg-[#101B18]/85 border border-lime-500/25 p-5">
+              <h2 className="flex items-center gap-2 text-lg font-bold text-white">
+                <Recycle className="w-5 h-5 text-lime-300" />
+                Compost & Organic Recovery
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Expired, unclaimed food is listed here for logged-in community members to divert into compost.
+              </p>
+            </div>
+            {compostListings.length === 0 ? (
+              <p className="rounded-2xl bg-[#101B18]/85 border border-white/10 p-8 text-center text-sm text-slate-400">
+                No food is currently waiting for compost recovery.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {compostListings.map((listing) => (
+                  <SurplusCard
+                    key={listing.id}
+                    listing={listing}
+                    claimMode="compost"
+                    onClaim={handleCompostListing}
+                    onTrackOnMap={handleTrackListingOnMap}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {activeTab === 'claims' && (
           <div className="max-w-3xl mx-auto">
             <Suspense fallback={null}>
@@ -628,6 +742,28 @@ export function App() {
         >
           <BarChart3 className="w-5 h-5" />
           <span className="text-[10px] font-medium mt-1">Impact</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('shelters')}
+          className={`flex flex-col items-center justify-center flex-1 h-full cursor-pointer ${
+            activeTab === 'shelters' ? 'text-emerald-400' : 'text-slate-400'
+          }`}
+        >
+          <HeartHandshake className="w-5 h-5" />
+          <span className="text-[9px] font-medium mt-1">Shelters</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('compost')}
+          className={`flex flex-col items-center justify-center flex-1 h-full cursor-pointer ${
+            activeTab === 'compost' ? 'text-lime-300' : 'text-slate-400'
+          }`}
+        >
+          <Recycle className="w-5 h-5" />
+          <span className="text-[9px] font-medium mt-1">Compost</span>
         </button>
 
         {activeRole === 'donor' && (

@@ -130,12 +130,15 @@ create table public.listings (
   address text not null,
   neighborhood text not null,
   status text not null default 'available',
+  auto_route_to_shelter boolean not null default true,
   storage_requirement text not null default 'ambient',
   image_url text,
   claimed_by_id text,
   claimed_by_name text,
   claimed_at bigint,
-  pickup_code text
+  pickup_code text,
+  composted_by_id text,
+  composted_at bigint
 );
 
 create table public.claims (
@@ -181,6 +184,10 @@ VITE_SUPABASE_ANON_KEY=your-supabase-anon-public-key
 #### Enforce the daily claim limit
 
 After creating the base tables above, run [`supabase/migrations/20261128000000_daily_claim_limit.sql`](./supabase/migrations/20261128000000_daily_claim_limit.sql) in the Supabase SQL Editor. It adds an atomic claim RPC and a database trigger that prevents a fourth successful claim on the same UTC day, including concurrent claim attempts. The client-side limit is `DAILY_CLAIM_LIMIT` in `src/services/claims.ts`; keep the SQL trigger's limit in sync if you change it. Pending and completed (`verified_complete`) claims count; cancelled and expired claims do not.
+
+#### Enable the Zero-Landfill cascade
+
+After the daily-claim migration, run [`supabase/migrations/20261128000001_zero_landfill_cascade.sql`](./supabase/migrations/20261128000001_zero_landfill_cascade.sql). It adds shelter routing and compost metadata, updates food claiming to support shelter offers, and adds the atomic compost action. Expiry transitions are advanced by the app's startup and periodic listing sweep. Verified food rescues use QR-verified claims; compost recovery is reported separately at an estimated 0.70 kg CO₂e avoided per kg composted.
 
 ### 3. Run the Development Server
 

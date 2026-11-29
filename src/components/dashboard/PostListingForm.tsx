@@ -23,6 +23,7 @@ import type {
 import { calculateListingImpact } from '../../db/database';
 import { compressFoodImage } from '../../utils/imageUtils';
 import { inspectFoodImage } from '../../services/foodInspector';
+import { SHELTER_FALLBACK_MINUTES } from '../../services/listingLifecycle';
 import {
   type Coordinates,
   requestBrowserGps,
@@ -67,6 +68,7 @@ export const PostListingForm: React.FC = () => {
   const [weightInput, setWeightInput] = useState<string>('3');
   const [expiryInput, setExpiryInput] = useState<string>('4');
   const [pickupWindow, setPickupWindow] = useState('Today before closing');
+  const [autoRouteToShelter, setAutoRouteToShelter] = useState(true);
   const [storageRequirement, setStorageRequirement] = useState<
     'ambient' | 'refrigerated' | 'frozen'
   >('ambient');
@@ -243,6 +245,7 @@ export const PostListingForm: React.FC = () => {
       dietaryTags: selectedTags,
       weightKg: parsedWeight,
       expiryHours: parsedExpiryHours,
+      autoRouteToShelter,
       pickupWindow,
       storageRequirement,
       address: address || neighborhood || 'Verified Store Location',
@@ -540,6 +543,23 @@ export const PostListingForm: React.FC = () => {
           />
         </div>
       </div>
+
+      <label className="flex items-start gap-3 rounded-xl bg-emerald-500/5 border border-emerald-500/20 p-3.5 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={autoRouteToShelter}
+          onChange={(event) => setAutoRouteToShelter(event.target.checked)}
+          className="mt-0.5 accent-emerald-400"
+        />
+        <span>
+          <span className="block text-xs font-semibold text-slate-200">
+          {`If unclaimed in the final ${SHELTER_FALLBACK_MINUTES} minutes → automatically offer to local shelters / community kitchens`}
+          </span>
+          <span className="block text-[11px] text-slate-400 mt-1">
+            Unclaimed food moves to compost recovery after its expiry time.
+          </span>
+        </span>
+      </label>
 
       {/* Store Geolocation Section */}
       <div className="p-4 rounded-xl bg-black/35 border border-white/10 space-y-3">

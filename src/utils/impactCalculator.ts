@@ -24,18 +24,33 @@ export function computeAggregateImpact(
   listings: SurplusListing[],
   claims: ClaimRecord[]
 ): ImpactMetrics {
-  const completedListings = listings.filter((l) => l.status === 'completed');
+  const verifiedClaims = claims.filter(
+    (claim) => claim.status === 'verified_complete'
+  );
+  const compostedListings = listings.filter(
+    (listing) => listing.status === 'composted'
+  );
   const activeClaimsCount = claims.filter((c) => c.status === 'pending_pickup').length;
 
   const totalWeightKg = Number(
-    completedListings.reduce((acc, item) => acc + item.weightKg, 0).toFixed(1)
+    verifiedClaims.reduce((acc, claim) => acc + claim.weightKg, 0).toFixed(1)
   );
   const totalCo2SavedKg = Number(
-    (totalWeightKg * IMPACT_CONSTANTS.CO2_KG_PER_FOOD_KG).toFixed(2)
+    verifiedClaims.reduce((acc, claim) => acc + claim.co2SavedKg, 0).toFixed(2)
   );
-  const totalMealsSaved = completedListings.reduce(
-    (acc, item) => acc + item.estimatedMeals,
+  const totalMealsSaved = verifiedClaims.reduce(
+    (acc, claim) => acc + claim.mealsSaved,
     0
+  );
+  const rawCompostedWeightKg = compostedListings.reduce(
+    (acc, listing) => acc + listing.weightKg,
+    0
+  );
+  const compostedWeightKg = Number(rawCompostedWeightKg.toFixed(1));
+  const compostCo2AvoidedKg = Number(
+    (
+      rawCompostedWeightKg * IMPACT_CONSTANTS.CO2_KG_AVOIDED_PER_COMPOST_KG
+    ).toFixed(2)
   );
 
   return {
@@ -43,7 +58,9 @@ export function computeAggregateImpact(
     totalMealsSaved,
     totalCo2SavedKg,
     activeClaimsCount,
-    completedRescuesCount: completedListings.length,
+    completedRescuesCount: verifiedClaims.length,
+    compostedWeightKg,
+    compostCo2AvoidedKg,
   };
 }
 

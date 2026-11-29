@@ -204,12 +204,15 @@ export function mapRowToListing(row: Record<string, any>): SurplusListing {
       neighborhood: row.neighborhood,
     },
     status: row.status,
+    autoRouteToShelter: row.auto_route_to_shelter ?? true,
     storageRequirement: row.storage_requirement,
     imageUrl: row.image_url ?? undefined,
     claimedById: row.claimed_by_id ?? undefined,
     claimedByName: row.claimed_by_name ?? undefined,
     claimedAt: row.claimed_at ? Number(row.claimed_at) : undefined,
     pickupCode: row.pickup_code ?? undefined,
+    compostedById: row.composted_by_id ?? undefined,
+    compostedAt: row.composted_at ? Number(row.composted_at) : undefined,
   };
 }
 
@@ -237,12 +240,15 @@ export function mapListingToRow(listing: SurplusListing) {
     address: listing.location.address,
     neighborhood: listing.location.neighborhood,
     status: listing.status,
+    auto_route_to_shelter: listing.autoRouteToShelter,
     storage_requirement: listing.storageRequirement,
     image_url: listing.imageUrl ?? null,
     claimed_by_id: listing.claimedById ?? null,
     claimed_by_name: listing.claimedByName ?? null,
     claimed_at: listing.claimedAt ?? null,
     pickup_code: listing.pickupCode ?? null,
+    composted_by_id: listing.compostedById ?? null,
+    composted_at: listing.compostedAt ?? null,
   };
 }
 

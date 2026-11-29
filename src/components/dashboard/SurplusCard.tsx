@@ -7,6 +7,7 @@ import {
   BadgeCheck,
   Trash2,
   Flag,
+  Leaf,
 } from 'lucide-react';
 import type { SurplusListing, FoodCategory } from '../../types';
 import { ExpiryActionBanner } from '../common/ExpiryActionBanner';
@@ -16,6 +17,7 @@ interface SurplusCardProps {
   listing: SurplusListing;
   onClaim: (id: string) => void;
   onTrackOnMap: (listing: SurplusListing) => void;
+  claimMode?: 'food' | 'shelter' | 'compost';
 }
 
 const CATEGORY_VISUALS: Record<
@@ -53,6 +55,7 @@ export const SurplusCard: React.FC<SurplusCardProps> = ({
   listing,
   onClaim,
   onTrackOnMap,
+  claimMode = 'food',
 }) => {
   const {
     activeRole,
@@ -69,6 +72,7 @@ export const SurplusCard: React.FC<SurplusCardProps> = ({
   const isOwnListing =
     activeActorId !== null && listing.donorId === activeActorId;
   const isConsumer = activeRole === 'receiver' && !isOwnListing;
+  const canClaim = claimMode === 'food' ? isConsumer : true;
 
   // A store earns the Verified Badge if it has completed at least 1 QR-verified rescue
   // OR if the listing includes a live food photo and valid GPS coordinates
@@ -170,9 +174,15 @@ export const SurplusCard: React.FC<SurplusCardProps> = ({
               {listing.location.neighborhood}
             </span>
             <span className="text-slate-500">•</span>
-            <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-400 font-medium">
-              <Sparkles className="w-3 h-3" /> {listing.co2SavedKg}kg CO₂
-            </span>
+            {claimMode === 'compost' ? (
+              <span className="inline-flex items-center gap-0.5 text-[11px] text-lime-300 font-medium">
+                <Leaf className="w-3 h-3" /> Organic recovery
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-400 font-medium">
+                <Sparkles className="w-3 h-3" /> {listing.co2SavedKg}kg CO₂e
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -206,28 +216,44 @@ export const SurplusCard: React.FC<SurplusCardProps> = ({
 
       {/* Bottom Action Row: Timer + Consumer-Only Track & Claim Controls */}
       <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-        <ExpiryActionBanner expiresAt={listing.expiresAt} />
+        {claimMode !== 'compost' && (
+          <ExpiryActionBanner expiresAt={listing.expiresAt} />
+        )}
 
         <div className="flex items-center gap-2 ml-auto">
-          {isConsumer ? (
+          {canClaim ? (
             <>
-              <button
-                type="button"
-                onClick={() => onTrackOnMap(listing)}
-                title="Click to track live walking route inside the app"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-emerald-500/20 border border-white/15 hover:border-emerald-400/50 text-xs font-semibold text-emerald-300 transition-all cursor-pointer"
-              >
-                <Navigation className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>{formatDistance(listing.location.distanceKm)} • Track</span>
-              </button>
+              {claimMode !== 'compost' && (
+                <button
+                  type="button"
+                  onClick={() => onTrackOnMap(listing)}
+                  title="Click to track live walking route inside the app"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-emerald-500/20 border border-white/15 hover:border-emerald-400/50 text-xs font-semibold text-emerald-300 transition-all cursor-pointer"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>{formatDistance(listing.location.distanceKm)} • Track</span>
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={() => onClaim(listing.id)}
-                className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs uppercase tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.3)] transition-all cursor-pointer"
+                className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl ${
+                  claimMode === 'compost'
+                    ? 'bg-lime-400 hover:bg-lime-300'
+                    : 'bg-emerald-500 hover:bg-emerald-400'
+                } text-slate-950 font-extrabold text-xs uppercase tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.3)] transition-all cursor-pointer`}
               >
-                <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                Claim
+                {claimMode === 'compost' ? (
+                  <Leaf className="w-3.5 h-3.5" />
+                ) : (
+                  <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                )}
+                {claimMode === 'compost'
+                  ? 'Compost'
+                  : claimMode === 'shelter'
+                    ? 'Claim for kitchen'
+                    : 'Claim'}
               </button>
             </>
           ) : (

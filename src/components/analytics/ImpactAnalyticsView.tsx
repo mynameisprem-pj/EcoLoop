@@ -23,7 +23,7 @@ const CATEGORY_LABELS: Record<FoodCategory, { label: string; color: string }> = 
 };
 
 export const ImpactAnalyticsView: React.FC = () => {
-  const { impact, listings } = useEcoStore();
+  const { impact, listings, claims } = useEcoStore();
 
   const categoryStats = useMemo(() => {
     const totals: Record<FoodCategory, number> = {
@@ -35,11 +35,15 @@ export const ImpactAnalyticsView: React.FC = () => {
     };
     let grandTotal = 0;
 
-    listings
-      .filter((l) => l.status === 'completed')
-      .forEach((item) => {
-        totals[item.category] = (totals[item.category] || 0) + item.weightKg;
-        grandTotal += item.weightKg;
+    const listingById = new Map(listings.map((listing) => [listing.id, listing]));
+    claims
+      .filter((claim) => claim.status === 'verified_complete')
+      .forEach((claim) => {
+        const listing = listingById.get(claim.listingId);
+        if (!listing) return;
+        totals[listing.category] =
+          (totals[listing.category] || 0) + claim.weightKg;
+        grandTotal += claim.weightKg;
       });
 
     return (Object.keys(totals) as FoodCategory[]).map((cat) => ({
@@ -50,7 +54,7 @@ export const ImpactAnalyticsView: React.FC = () => {
       percentage:
         grandTotal > 0 ? Math.round((totals[cat] / grandTotal) * 100) : 0,
     }));
-  }, [listings]);
+  }, [claims, listings]);
 
   const donorLeaderboard = useMemo(() => {
     const map = new Map<
@@ -58,24 +62,26 @@ export const ImpactAnalyticsView: React.FC = () => {
       { name: string; type: string; weightKg: number; co2Kg: number; drops: number }
     >();
 
-    listings
-      .filter((l) => l.status === 'completed')
-      .forEach((item) => {
-        const existing = map.get(item.donorName) || {
-          name: item.donorName,
-          type: item.donorType,
+    const listingById = new Map(listings.map((listing) => [listing.id, listing]));
+    claims
+      .filter((claim) => claim.status === 'verified_complete')
+      .forEach((claim) => {
+        const listing = listingById.get(claim.listingId);
+        const existing = map.get(claim.donorName) || {
+          name: claim.donorName,
+          type: listing?.donorType || 'Community Donor',
           weightKg: 0,
           co2Kg: 0,
           drops: 0,
         };
-        existing.weightKg = Number((existing.weightKg + item.weightKg).toFixed(1));
-        existing.co2Kg = Number((existing.co2Kg + item.co2SavedKg).toFixed(1));
+        existing.weightKg = Number((existing.weightKg + claim.weightKg).toFixed(1));
+        existing.co2Kg = Number((existing.co2Kg + claim.co2SavedKg).toFixed(1));
         existing.drops += 1;
-        map.set(item.donorName, existing);
+        map.set(claim.donorName, existing);
       });
 
     return Array.from(map.values()).sort((a, b) => b.co2Kg - a.co2Kg);
-  }, [listings]);
+  }, [claims, listings]);
 
   const carKmAvoided = Math.round(impact.totalCo2SavedKg * 4.1);
   const treeSeedlingsGrown = Number((impact.totalCo2SavedKg / 21).toFixed(1));
@@ -98,6 +104,9 @@ export const ImpactAnalyticsView: React.FC = () => {
           </span>
         </div>
 
+        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+          Food Rescued · Verified Pickups
+        </h3>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="rounded-xl bg-black/40 border border-white/10 p-3.5">
             <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold">
@@ -127,6 +136,35 @@ export const ImpactAnalyticsView: React.FC = () => {
               {impact.totalWeightKg}
               <span className="text-xs font-normal text-slate-400 ml-1">kg</span>
             </p>
+          </div>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-lime-500/25 bg-lime-500/5 p-3.5">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-lime-300 mb-3">
+            Compost & Organic Recovery
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="rounded-xl bg-black/30 border border-white/10 p-3">
+              <div className="flex items-center gap-1.5 text-lime-300 text-xs font-semibold">
+                <Scale className="w-4 h-4" /> Diverted to Compost
+              </div>
+              <p className="text-2xl font-black text-white mt-1">
+                {impact.compostedWeightKg}
+                <span className="text-xs font-normal text-slate-400 ml-1">kg</span>
+              </p>
+            </div>
+            <div className="rounded-xl bg-black/30 border border-white/10 p-3">
+              <div className="flex items-center gap-1.5 text-lime-300 text-xs font-semibold">
+                <Leaf className="w-4 h-4" /> Estimated CO₂e Avoided
+              </div>
+              <p className="text-2xl font-black text-white mt-1">
+                {impact.compostCo2AvoidedKg}
+                <span className="text-xs font-normal text-slate-400 ml-1">kg</span>
+              </p>
+              <p className="mt-1 text-[10px] text-slate-400">
+                Estimated at 0.70 kg CO₂e per kg composted
+              </p>
+            </div>
           </div>
         </div>
 
