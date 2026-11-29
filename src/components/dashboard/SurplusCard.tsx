@@ -79,7 +79,7 @@ export const SurplusCard: React.FC<SurplusCardProps> = ({
     listing.status === 'available' &&
     !listing.claimedById;
   const isConsumer = activeRole === 'receiver' && !isOwnListing;
-  const canClaim = claimMode === 'food' ? isConsumer : true;
+  const canClaim = claimMode === 'food' ? isConsumer : !isOwnListing;
 
   // A store earns the Verified Badge if it has completed at least 1 QR-verified rescue
   // OR if the listing includes a live food photo and valid GPS coordinates
